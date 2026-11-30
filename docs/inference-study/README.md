@@ -8,6 +8,8 @@
 
 ## 阅读入口
 
+2026-11-30 追加：[h3-ncnn-vulkan 专项研究](projects/h3-ncnn-vulkan.md)，分析 H3 的 modulation 预计算、Flash Attention、权重流送与阶段内存规划。此项独立记录固定版本与证据，未重新采集下述原 15 项目的总清单。
+
 | 文档 | 用途 |
 | --- | --- |
 | [版本快照](SNAPSHOTS.md) | 每个项目完整 Git commit、嵌套子模块、基线与定位方式 |
