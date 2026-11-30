@@ -46,3 +46,6 @@
 [submodule "inferences/RustingStrata"]
 	path = inferences/RustingStrata
 	url = https://github.com/RustingStudio/RustingStrata.git
+[submodule "inferences/h3-ncnn-vulkan"]
+	path = inferences/h3-ncnn-vulkan
+	url = https://github.com/nihui/h3-ncnn-vulkan.git
