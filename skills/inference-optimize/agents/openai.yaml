@@ -1,0 +1,4 @@
+interface:
+  display_name: "本地推理优化"
+  short_description: "诊断消费级硬件上的大模型、图像与视频推理瓶颈，验证速度、内存和质量"
+  default_prompt: "使用 $inference-optimize 分析我的本地推理配置，在保持输出质量和内存预算的前提下，找出瓶颈并设计对照实验。"

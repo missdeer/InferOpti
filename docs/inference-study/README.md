@@ -1,6 +1,6 @@
 # 消费级硬件推理引擎源码学习档案
 
-本档案服务于 ComfyUI 推理后端优化。研究日期为 **2026-11-26**，目前覆盖本机 `inferences/` 中 **15 个项目**的固定 checkout。没有拉取远端更新，没有构建或运行模型。源码存在、入口启用、真机验证和可迁移收益是四件不同的事。
+本档案覆盖 **16 个项目**，用于本地推理部署与 ComfyUI 后端优化。2026-12-19 按源码差分更新了其中 15 份笔记，QuixiInfer 沿用原提交。各项目当前分析版本见笔记开头。研究以静态核读为主，未在本机复测上游性能数字。
 
 主要结论：这批项目的共同价值包括**权重与状态分层、显存和锁页预算、数据搬运与计算重叠、压缩布局与算子协同、跨请求复用、按硬件成本调度、严格数值验证**。用“节点间异步 + 单节点新算法”概括会漏掉资源规划和重复工作消除。
 
@@ -8,11 +8,11 @@
 
 ## 阅读入口
 
-2026-11-30 追加：[h3-ncnn-vulkan 专项研究](projects/h3-ncnn-vulkan.md)，分析 H3 的 modulation 预计算、Flash Attention、权重流送与阶段内存规划。此项独立记录固定版本与证据，未重新采集下述原 15 项目的总清单。
+**准备部署或调优时，先读[消费级硬件本地推理优化指南](LOCAL_INFERENCE.md)。** 从首字慢、长文卡顿、显存溢出等症状定位瓶颈，估算容量与速度上限，再做对照实验和验收。
 
 | 文档 | 用途 |
 | --- | --- |
-| [版本快照](SNAPSHOTS.md) | 每个项目完整 Git commit、嵌套子模块、基线与定位方式 |
+| [版本快照](SNAPSHOTS.md) | 初次采集的 Git commit、嵌套子模块、基线与定位方式 |
 | [跨项目方法索引](METHODS.md) | 按问题检索方法，比较可迁移性和代价 |
 | [ComfyUI 迁移与实验清单](COMFYUI.md) | 对照当前实现，确定候选改进与验收要求 |
 | [研究范围与跟踪记录](TRACKING.md) | 已覆盖路径、未核读范围、后续更新流程 |
@@ -21,7 +21,7 @@
 | [source-files.csv](source-files.csv) | 22,181 个纳入清单的源码、测试和工具文件及 SHA-256 |
 | [inventory-summary.json](inventory-summary.json) | 所有项目统一的扩展名、排除规则及文件计数 |
 
-所有项目共用版本、证据和文件索引；各记录保留原始采集时间。文件清单统一包含实际内核使用的`.inc`和`.glsl`片段，清单条目不代表全部已逐行阅读。
+统一快照和 CSV/JSON 索引保留 2026-11-26 原 15 个项目的采集版本。2026-11-30 追加的 h3-ncnn-vulkan 单独记录版本和证据。新版分析请沿项目笔记中的提交差异和源码链接核对。
 
 ## 逐项目记录
 
@@ -42,6 +42,7 @@
 | YASAKANI | 压缩计算、KV codec、copy/edit draft、宽 pass 与能力检查 | [yasakani](projects/yasakani.md) |
 | tqLLM | TQ/TQT校准与native GEMM、成本交点、自动fit、KV分层、驻留重规划、精度契约 | [tqLLM](projects/tqLLM.md) |
 | RustingStrata | Rust后端、专家mailbox协作、Grouped prefill、编译缓存、Vulkan资源预检与恢复、预算化校准 | [RustingStrata](projects/RustingStrata.md) |
+| h3-ncnn-vulkan | 视频 DiT 全上下文注意力、FFN 分块、时间表预计算、阶段预算与 VAE 输出 | [h3-ncnn-vulkan](projects/h3-ncnn-vulkan.md) |
 
 ## 如何理解覆盖程度
 
