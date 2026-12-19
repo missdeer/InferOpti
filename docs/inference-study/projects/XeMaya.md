@@ -1,14 +1,23 @@
 # XeMaya：消费级硬件优化方法
 
-研究日期：2026-11-26。证据范围：本地 checkout 的静态源码与项目记录；本次未构建、未运行模型、未复现 benchmark。
+研究日期：2026-12-19。按本地提交差分核读推理相关改动，未构建、运行模型或复测性能。下文性能数据来自项目记录。
 
-- 完整 commit：`8fa4141666e10d81bf932ab4625aa52a37eed4bd`
-- 提交时间：`2026-11-12T04:40:11+00:00`
-- 提交主题：xemaya: 0.1.0-beta.1 published; what its build was checked on
+- 完整 commit：`5d3dd503f4b54161026c3990468119811be192a7`
+- 提交时间：`2026-12-14T20:22:51+00:00`
+- 提交主题：device: build with Ubuntu 24.04's xe header (no ip_ver_major)
+- 源码状态：本地工作树干净。
 - 源仓库：https://github.com/Jumbomuffin777/XeMaya.git
-- 源码状态：tracked clean，untracked 0；总表见 [版本快照](../SNAPSHOTS.md)。
+- [上轮 8fa414166 至本轮 5d3dd503f 的差异](https://github.com/Jumbomuffin777/XeMaya/compare/8fa4141666e10d81bf932ab4625aa52a37eed4bd...5d3dd503f4b54161026c3990468119811be192a7)，最近可达标签 `xemaya-0.3.1`。[统一快照](../SNAPSHOTS.md)及 CSV 索引保留上轮版本。
 
 直接代码基础是 XeStrata，不是把 Maya 全量 CUDA 自动翻译成 SYCL。xemaya/PLAN.md 明确 Maya 主要提供量化包和思路；PlainModel 与原生 SYCL kernel 是实现基础。
+
+## 本轮变化：把长上下文的容量和访问路径一起验证
+
+[Qwen4 解码](../../../inferences/XeMaya/src/core/plain_qwen4.cpp)让 split-K 注意力按选择结果直接读取 KV 池；`--kv int8` 同时降低池容量和读取字节。切到 `XEMAYA_QWEN4_ATTEND=gather` 会关闭 int8、改用 FP16。对比 kernel 时应先让两条路径都用 FP16，再单测 int8。[prefill](../../../inferences/XeMaya/src/prefill/plain_prompt_qwen4.cpp) 也有精度相关的分支。
+
+[0.3 系列报告](../../../inferences/XeMaya/CHANGELOG.md)将 32 GB Arc Pro B70/B65 上的 1,048,576 个位置与 24 GB B60 上的 524,288 个位置分列。对应实验性 Linux Qwen4、指定混合量化包和 int8 KV；分配容量不能证明满长度的检索质量。`--vision` 用 CPU 编码图片，需单列编码耗时。
+
+[停止流程](../../../inferences/XeMaya/src/program/generate.cpp)增加暂停工作线程、排空 GPU 队列和默认 50 ms 的退出等待。上游注明此临时措施尚未在 GPU 验证。ComfyUI 可加入“上传中取消后立即重跑”的测试，检查旧队列是否仍访问已释放的内存，勿照搬固定等待时间。
 
 ## 方法与策略
 
@@ -31,8 +40,8 @@
 
 ## 下次跟踪
 
-GLM/DeepSeek/MiniMax 与多卡、drafter、vision 的完成度不同；按 STATUS 的具体检查范围追踪。不要将继承的 image 目录直接认定为 XeMaya 当前已验收的图像产品。
+Qwen4 与 GLM/DeepSeek/MiniMax 的多卡、drafter、vision 支持范围不同；按 STATUS 的具体检查范围追踪。不要将继承的 image 目录直接认定为 XeMaya 当前已验收的图像产品。
 
 - [跨项目方法索引](../METHODS.md)
 - [ComfyUI 迁移与实验清单](../COMFYUI.md)
-- [源码定位与固定版本链接](../evidence.csv)
+- [上轮源码定位与固定版本链接](../evidence.csv)

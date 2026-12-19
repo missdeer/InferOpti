@@ -1,14 +1,23 @@
 # Maya：消费级硬件优化方法
 
-研究日期：2026-11-26。证据范围：本地 checkout 的静态源码与项目记录；本次未构建、未运行模型、未复现 benchmark。
+研究日期：2026-12-19。按本地提交差分核读推理相关改动，未构建、运行模型或复测性能。下文性能数据来自项目记录。
 
-- 完整 commit：`53885cef8faf0d3b3f7e28c0b1537a056c1f3ecf`
-- 提交时间：`2026-11-25T21:45:25+00:00`
-- 提交主题：README: donation addresses (Dash, Bitcoin, Ethereum) under the support buttons
+- 完整 commit：`7faecada4bf671c8ca103f5b5733cbdd631b56d1`
+- 提交时间：`2026-12-19T00:21:51+00:00`
+- 提交主题：Release v1.2.30: CHANGELOG and VERSION
+- 源码状态：本地工作树干净。
 - 源仓库：https://github.com/mw00/project-maya.git
-- 源码状态：tracked clean，untracked 0；总表见 [版本快照](../SNAPSHOTS.md)。
+- [上轮 53885cef8 至本轮 7faecada4 的差异](https://github.com/mw00/project-maya/compare/53885cef8faf0d3b3f7e28c0b1537a056c1f3ecf...7faecada4bf671c8ca103f5b5733cbdd631b56d1)，对应标签 `v1.2.30`。[统一快照](../SNAPSHOTS.md)及 CSV 索引保留上轮版本。
 
-继承 Strata 思路并围绕 GLM、DeepSeek、MiniMax 等模型做专用执行路径。重点不是把整张计算图搬到 C++，而是按硬件成本选择 CPU 专家计算、权重上传、GPU 计算和 SSD 读取。
+继承 Strata 思路并围绕 GLM、DeepSeek、MiniMax、Qwen4、NemoChonk 等模型做专用执行路径。重点不是把整张计算图搬到 C++，而是按硬件成本选择 CPU 专家计算、权重上传、GPU 计算和 SSD 读取。
+
+## 本轮变化：NemoChonk 的 KV 精度和放置分别决策
+
+- **先确认启动入口。** [maya.py](../../../inferences/Maya/maya.py) 为未指定 KV 的 NemoChonk 配置选 `auto`，[独立二进制](../../../inferences/Maya/src/nemochonk/nc_main.cpp) 的参数初值和帮助仍是 `f16`。复现 [1.2.30 记录](../../../inferences/Maya/CHANGELOG.md) 时应保存最终命令行。
+- **精度跟随实际长度。** [GPU 后端](../../../inferences/Maya/src/nemochonk/gpu/nc_gpu_backend.cu) 的 `--kv auto` 从 f16 开始，默认跨过 524,288 个位置才原地转换 K/V 为 q8，稀疏索引键保留 f16。普通 prefill 跨阈值时会切块。仅增大最大上下文，不能测到转换时延。
+- **放置取决于容量。** 同一后端的 `--kv-streaming auto` 在独显等适用配置上评估近期环形缓存，检查主存上限和各卡预算。完整历史放入锁页内存，近期部分驻留 GPU；`--kv-resident` 可指定候选长度。节省的显存可留给专家，代价是历史访问引起的传输。
+
+对 ComfyUI 视频工作流，可先固定精度，对照近期帧驻留与全驻留的峰值和回读等待。再独立检查压缩引入的误差，尤其是跨阈值的第一段及从快照恢复后的结果。
 
 ## 方法与策略
 
@@ -38,4 +47,4 @@
 
 - [跨项目方法索引](../METHODS.md)
 - [ComfyUI 迁移与实验清单](../COMFYUI.md)
-- [源码定位与固定版本链接](../evidence.csv)
+- [上轮源码定位与固定版本链接](../evidence.csv)

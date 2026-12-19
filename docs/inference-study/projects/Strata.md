@@ -1,14 +1,23 @@
 # Strata：消费级硬件优化方法
 
-研究日期：2026-11-26。证据范围：本地 checkout 的静态源码与项目记录；本次未构建、未运行模型、未复现 benchmark。
+研究日期：2026-12-19。按本地提交差分核读推理相关改动，未构建、运行模型或复测性能。下文性能数据来自项目记录。
 
-- 完整 commit：`c234774038d1c9249cb33637d27b895d47b39786`
-- 提交时间：`2026-11-25T23:59:41+01:00`
-- 提交主题：fix(packaging): bundle libgomp.so.1 with the engine, like libatomic.so.1
+- 完整 commit：`eb6613fa60b2cf8ce565bd240950988ff67baf22`
+- 提交时间：`2026-12-18T00:44:16+01:00`
+- 提交主题：Control: a mixed AMD start runs the build for the card its run config names (RC34-X5-03)
+- 源码状态：本地工作树干净。
 - 源仓库：https://github.com/Niko1221/Strata.git
-- 源码状态：tracked clean，untracked 0；总表见 [版本快照](../SNAPSHOTS.md)。
+- [上轮 c23477403 至本轮 eb6613fa6 的差异](https://github.com/Niko1221/Strata/compare/c234774038d1c9249cb33637d27b895d47b39786...eb6613fa60b2cf8ce565bd240950988ff67baf22)，对应标签 `v0.2.34`。[统一快照](../SNAPSHOTS.md)及 CSV 索引保留上轮版本。
 
 这一组项目的重要共同基础。主体是消费级机器上的 MoE LLM 引擎，CPU 专家池、GPU 常驻专家、量化算子、投机验证与服务端状态缓存共同组成执行路径。当前目录已重组为 engine、terminal、app；旧文档中的 src/ 应在 engine/src/ 下定位。
+
+## 本轮变化：K-quant 并发请求的上限和精度由不同入口控制
+
+[Control 默认策略](../../../inferences/Strata/terminal/serve/kqp_default.py)与 [parallel_plan](../../../inferences/Strata/terminal/serve/server_parts/engines.py) 会根据设备、包和配置把并发请求数换算为实际 slot。0.2.34 将 B70 的 KQP 默认路径限制为 16 个 slot，[回归用例](../../../inferences/Strata/terminal/serve/test_kqp_default.py)覆盖请求 48 而实际传入 `--batch 16`。评估吞吐时要同时记录排队数、执行数和每个 slot 的状态容量。
+
+[CUDA 选择器](../../../inferences/Strata/engine/include/strata/core/kqp_cuda.hpp)单独区分解码和 prompt 数值路径。直接运行引擎时，未设置 `STRATA_KQP_CUDA` 及相关开关默认关闭；主开关为 1 时默认 EXACT，FAST 还须显式请求且未被 EXACT 覆盖。FAST 可引入 INT8 激活的融合 prompt 核，不能沿用 EXACT 解码的逐位一致性声明。[verify.cpp](../../../inferences/Strata/engine/src/core/verify.cpp)还按行数和采样条件决定是否需要完整输出头。
+
+另一个变化是 [ExpertCache::fill_slot_parts](../../../inferences/Strata/engine/src/core/expert_cache.cpp) 在 `STRATA_HAVE_Q4S` 构建中支持由多个片段装填一个槽。ComfyUI 可对照分片权重在 host 拼接和按偏移直接上传两种方案，统计临时副本、拷贝次数与队列等待。
 
 ## 方法与策略
 
@@ -36,8 +45,8 @@
 
 ## 下次跟踪
 
-继续追踪新的 engine 布局、routed_stream 默认值、CUDA/HIP parity、图像入口是否正式接到 server；分开记录启动、首图、后续图与每步搬运量。
+跟踪并发配置到实际 slot 的映射、routed_stream 默认值、CUDA/HIP parity、图像入口是否正式接到 server；分开记录启动、首图、后续图与每步搬运量。
 
 - [跨项目方法索引](../METHODS.md)
 - [ComfyUI 迁移与实验清单](../COMFYUI.md)
-- [源码定位与固定版本链接](../evidence.csv)
+- [上轮源码定位与固定版本链接](../evidence.csv)

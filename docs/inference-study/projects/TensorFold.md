@@ -1,14 +1,23 @@
 # TensorFold：消费级硬件优化方法
 
-研究日期：2026-11-26。证据范围：本地 checkout 的静态源码与项目记录；本次未构建、未运行模型、未复现 benchmark。
+研究日期：2026-12-19。按本地提交差分核读推理相关改动，未构建、运行模型或复测性能。下文性能数据来自项目记录。
 
-- 完整 commit：`84d9b6ba1367eddd4f97655185a597b5f909be6c`
-- 提交时间：`2026-11-26T03:17:58+00:00`
-- 提交主题：changelog: each line once under Unreleased
+- 完整 commit：`2ab92c3260ba82dea604db89b01bd547fb02e669`
+- 提交时间：`2026-12-19T11:47:11+00:00`
+- 提交主题：serving pin: approve #10367 exl3_projection.zig via pocket-serving-approved.tsv
+- 源码状态：本地工作树干净。
 - 源仓库：https://github.com/ashhart/TensorFold.git
-- 源码状态：tracked clean，untracked 0；总表见 [版本快照](../SNAPSHOTS.md)。
+- [上轮 84d9b6ba1 至本轮 2ab92c326 的差异](https://github.com/ashhart/TensorFold/compare/84d9b6ba1367eddd4f97655185a597b5f909be6c...2ab92c3260ba82dea604db89b01bd547fb02e669)，最近可达标签 `v1.4.6`。[统一快照](../SNAPSHOTS.md)及 CSV 索引保留上轮版本。
 
 体量最大的 Zig 原生执行器，模型 family 很多。除 LLM、语音与 vision 外，本地还有 Qwen-Image Metal、MOSS-Image CUDA，以及窄范围 ComfyUI 安装/worker 集成；必须按 family/backend 记录能力。
+
+## 本轮变化：MOSS 的 LoRA 切换与工作区预算
+
+[CUDA Model.useLoras](../../../inferences/TensorFold/zig/src/families/moss_image/cuda_model.zig) 在第一次指定适配器时初始化 Bank，随后按请求选择叠加项。基础权重保持独立，未指定适配器时可直接运行基础路径。[lora.zig](../../../inferences/TensorFold/zig/src/families/moss_image/lora.zig) 通过 `TF_LORA_CACHE_MIB` 限制设备上缓存的适配器，默认 4096 MiB，0 不是禁用值。空间不足时优先释放本请求未选中的最久未用项；当前组合本身超限会报错。规划时还要给基础模型、工作区和在途拷贝留空间。
+
+[transformer.zig](../../../inferences/TensorFold/zig/src/families/moss_image/transformer.zig) 与 [weight_names.zig](../../../inferences/TensorFold/zig/src/families/moss_image/weight_names.zig) 让 CUDA 和 Metal 共享调用顺序与权重命名。共用调度能减少两套实现的偏差，不能替代设备数值对照。[安装器](../../../inferences/TensorFold/tools/comfyui_runtime/tf_installer/build.py)处理 `--source-checkout` 时先向隔离的裸仓库获取 HEAD 并启用 Git 对象检查。开发树的能力仍需与 [ComfyUI worker 支持范围](../../../inferences/TensorFold/tools/comfyui_runtime/README.md)分别核对。
+
+ComfyUI 可按“基础模型 → A → B → A → 基础模型”固定种子测试，在能容纳和不能同时容纳 A/B 的两种预算下记录重载、峰值和输出漂移。切换适配器时还要验证已缓存的 prompt 特征是否依赖受改动的投影。
 
 ## 方法与策略
 
@@ -35,8 +44,8 @@
 
 ## 下次跟踪
 
-本轮重点是通用内存/图与两个图像 family；21K 清单中本项目占 8772 个源/测试/工具文件，未逐行核读所有 family、training、app。下一轮可按具体模型追踪 native/kernel/test 三者。
+本轮复核 MOSS 图像路径和安装器，历史清单中的文件数不代表本次提交规模。未逐行核读所有 family、training、app。下一轮可按具体模型追踪 native/kernel/test 三者。
 
 - [跨项目方法索引](../METHODS.md)
 - [ComfyUI 迁移与实验清单](../COMFYUI.md)
-- [源码定位与固定版本链接](../evidence.csv)
+- [上轮源码定位与固定版本链接](../evidence.csv)

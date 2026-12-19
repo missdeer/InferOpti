@@ -1,10 +1,14 @@
 # h3-ncnn-vulkan：为什么快、为什么省，以及 ComfyUI 可以借鉴什么
 
-研究日期：2026-11-30。静态核读本地源码，并读取该版本绑定的 ncnn 核心实现；没有构建、下载模型或运行性能/质量测试。下面区分源码事实、作者成绩和迁移推断。
+研究日期：2026-12-19。按 H3 提交差分及锁定的 ncnn 源码核读推理改动，未构建、运行模型或复测性能。下文性能数据来自项目记录。
 
-- h3-ncnn-vulkan commit：`c416e9d94be9136c33276b23a4e99c666c19ec37`，本地 tracked clean。
-- ncnn gitlink：`e8a008917ed6e477b14abf48ccb3a95fe6a778f6`。本地嵌套子模块未初始化，本次从官方仓库读取此固定版本的 `net.cpp`、`option.cpp/h`、`allocator.cpp`、`command.cpp`、Vulkan GEMM/SDPA 和普通 Flash Attention shader。
-- [项目固定版本](https://github.com/nihui/h3-ncnn-vulkan/tree/c416e9d94be9136c33276b23a4e99c666c19ec37)、[ncnn 固定版本](https://github.com/Tencent/ncnn/tree/e8a008917ed6e477b14abf48ccb3a95fe6a778f6)。这是独立追加研究，没有重新采集原 15 项目的 CSV/JSON 总清单。
+- 完整 commit：`89642eab80d996ea8a667cef77c1a752f0b9052a`
+- 提交时间：`2026-12-14T19:23:30+08:00`
+- 提交主题：Support additional cooperative matrix shapes in H3 Attention (#48)
+- 源码状态：本地工作树干净。
+- 源仓库：https://github.com/nihui/h3-ncnn-vulkan.git
+- [上轮 c416e9d94 至本轮 89642eab8 的差异](https://github.com/nihui/h3-ncnn-vulkan/compare/c416e9d94be9136c33276b23a4e99c666c19ec37...89642eab80d996ea8a667cef77c1a752f0b9052a)，最近可达标签 `20261210`。
+- [ncnn gitlink](https://github.com/Tencent/ncnn/tree/3c87e84f0cfe95f143bff14810a0deca4cbc90a9) 已从 `e8a00891` 更新为 `3c87e84f0cfe95f143bff14810a0deca4cbc90a9`，本地未初始化。本轮按该提交从官方仓库核读第 4 节引用的 Vulkan SDPA、shader、GEMM、分配器和命令提交代码。
 
 ## 1. 先给结论
 
@@ -12,21 +16,21 @@
 
 “资源低”主要指受控的工作集，不是模型文件小，也不意味着运行快。README 的 T2VA 模型集合约 128 GB，完整集合约 206 GB；磁盘流送还需要额外临时空间。模型仍然很大。
 
-最值得迁移的是 **modulation 预计算、按阶段及设备规划内存、词表按行读取、VAE 分块并流式输出**。rough K/V 和少步 LoRA 是另外的质量/速度选择，不能混进默认路径收益。
+本轮新增的重点是 **按设备选择全上下文注意力分块，并联合规划 FFN 行数与分页权重驻留**。原有的 modulation 预计算、词表按行读取和 VAE 流式输出仍值得迁移。rough K/V 和少步 LoRA 是另外的质量/速度选择，不能混进默认路径收益。
 
 ## 2. 作者数字能证明到什么程度
 
-以下来自本地 [README](../../../inferences/h3-ncnn-vulkan/README.md)，日期标为 2026-11-27，不是本次测量：
+以下来自本地 [README](../../../inferences/h3-ncnn-vulkan/README.md)，H3 一栏标为 2026-12-10，对照仍为 2026-11-27。两列是跨版本的作者记录：
 
 | 负载与设备 | stable-diffusion.cpp Vulkan | 本项目 | 时间比值 |
 | --- | ---: | ---: | ---: |
-| T2VA，832×480，124 帧，RX9060XT | 83.81 s | 59.98 s | 1.40× |
-| 同上，RTX3060 | 375.59 s | 138.93 s | 2.70× |
-| FL2VA，832×480，56 帧，RX9060XT，rough 0 | 46.19 s | 30.97 s | 1.49× |
+| T2VA，832×480，124 帧，RX9060XT | 83.81 s | 33.24 s | 2.52× |
+| 同上，RTX3060 | 375.59 s | 78.50 s | 4.78× |
+| FL2VA，832×480，56 帧，RX9060XT，rough 0 | 46.19 s | 18.31 s | 2.52× |
 
-T2VA 表只测 DiT 第二步；FL2VA 表标为 DiT step。两表均写 14 GiB RAM budget，未在这些表格中完整交代显存预算、驱动、磁盘、权重驻留比例及重复次数。不能据此判断对 PyTorch/CUDA/ComfyUI 的倍数，也不能把单步成绩当作首请求或整段视频耗时。
+T2VA 表只测 DiT 第二步；H3 的 FL2VA 取第 3、4 次 DiT forward 均值。H3 使用 50 点调度，RAM 限 14 GiB，关闭 swap，RX9060XT / RTX3060 的显存预算分别是 15,872 / 11,776 MiB。表中未给出独立重复次数和波动范围，且本次 HEAD 还包含该版本之后的矩阵形状适配。不能据此判断对 PyTorch/CUDA/ComfyUI 的倍数，也不能把单步成绩当作首请求或整段视频耗时。
 
-同一 FL2VA 示例中 rough 3 为 23.96 s，相比本项目 rough 0 的 30.97 s，额外约 1.29×、耗时降低约 22.6%；此项伴随数值与生成结果变化。
+同一 FL2VA 示例中 rough 3 为 14.37 s，相比本项目 rough 0 的 18.31 s，额外约 1.27×、耗时降低约 21.5%；此项伴随数值与生成结果变化。
 
 ## 3. 推理流程和内存生命周期
 
@@ -46,7 +50,9 @@ T2VA 表只测 DiT 第二步；FL2VA 表标为 DiT step。两表均写 14 GiB RA
 
 ### 4.1 Flash Attention 降低 attention 临时内存和显存读写
 
-绑定版本的 [SDPA Vulkan](https://github.com/Tencent/ncnn/blob/e8a008917ed6e477b14abf48ccb3a95fe6a778f6/src/layer/vulkan/sdpa_vulkan.cpp#L571) 在 dtype、设备能力、维度对齐及 head 输出宽度满足条件时走 Flash Attention；[shader](https://github.com/Tencent/ncnn/blob/e8a008917ed6e477b14abf48ccb3a95fe6a778f6/src/layer/vulkan/shader/sdpa_fa.comp#L230) 按块执行 online softmax。此分支直接生成输出；fallback 才显式分配 `dst_seqlen × src_seqlen × num_heads` 的 `qk_cross`。
+[models.cpp](../../../inferences/h3-ncnn-vulkan/src/models.cpp) 加载 DiT 时调用 [prepare_transformer_graph](../../../inferences/h3-ncnn-vulkan/src/transformer_graph.cpp)。匹配到的注意力可改写成 `H3AttentionTiles`，完整遍历 K/V，按设备限制拆分 head 组和 dispatch。rough 模式在支持分段输入时可分开读取缓存与活动 K/V，省去物理拼接。普通注意力则按 128 MiB 分数缓冲目标切 query，目标值不代表全阶段显存上限。
+
+[cooperative_attention_tiles](../../../inferences/h3-ncnn-vulkan/src/attention_tiles.cpp) 枚举设备报告的矩阵形状和 subgroup 大小，检查对齐及 subgroup 可用性。选核和预算必须使用同一设备条件。当前 ncnn 的 [SDPA Vulkan](https://github.com/Tencent/ncnn/blob/3c87e84f0cfe95f143bff14810a0deca4cbc90a9/src/layer/vulkan/sdpa_vulkan.cpp#L643) 在 dtype、设备能力、维度对齐及 head 输出宽度满足条件时走 Flash Attention；[shader](https://github.com/Tencent/ncnn/blob/3c87e84f0cfe95f143bff14810a0deca4cbc90a9/src/layer/vulkan/shader/sdpa_fa.comp#L230) 按块执行 online softmax。此分支直接生成输出；fallback 才显式分配 `dst_seqlen × src_seqlen × num_heads` 的 `qk_cross`。
 
 好处：不把完整的每头 attention 分数矩阵写入显存，长视频 token 多时尤其重要。它降低存储和访存成本，**没有把全 attention 的计算复杂度从二次变成线性**。
 
@@ -56,7 +62,9 @@ Flash Attention 与 cooperative matrix 是两个条件分支：没有硬件矩�
 
 [models.cpp](../../../inferences/h3-ncnn-vulkan/src/models.cpp) 对文本编码器、DiT 和 modulation producer 开启 BF16 packed/storage，视觉和 VAE 使用 FP32；没有对全模型使用 INT4/INT8。相对 FP32，BF16 张量的原始存储字节减半，降低权重与激活流量。
 
-底层 [GEMM](https://github.com/Tencent/ncnn/blob/e8a008917ed6e477b14abf48ccb3a95fe6a778f6/src/layer/vulkan/gemm_vulkan.cpp#L81) 检查 BF16 cooperative matrix 能力，选择矩阵块、打包形状和工作组；能力不满足会回退。因此 BF16 storage 不等于任何 GPU 都有原生 BF16 高吞吐计算，也不意味着总峰值显存必然减半。
+当前 [memory_budget.cpp](../../../inferences/h3-ncnn-vulkan/src/memory_budget.cpp) 会在满足条件时尝试带缩放的 FP16 矩阵路径，并在需要时与紧凑方案比较可行性和分页成本。即使支持更快的指令，额外临时空间也可能导致更多权重换入。要分别检查激活误差和传输量。
+
+当前 ncnn 的 [GEMM](https://github.com/Tencent/ncnn/blob/3c87e84f0cfe95f143bff14810a0deca4cbc90a9/src/layer/vulkan/gemm_vulkan.cpp#L231) 优先检查原生 BF16 cooperative matrix。在未选用原生路径时，若设备具备 FP16 运算、矩阵指令、基本子组功能及足够的存储缓冲描述符，还可尝试 BF16 模拟路径。因此 BF16 storage 不等于任何 GPU 都有原生 BF16 高吞吐计算，也不意味着总峰值显存必然减半。
 
 ### 4.3 把只依赖时间表的 modulation 从 DiT 中拿出来
 
@@ -73,9 +81,9 @@ Flash Attention 与 cooperative matrix 是两个条件分支：没有硬件矩�
 
 ### 4.4 权重流送尽量重叠搬运与计算
 
-项目把设备/host 权重预算传给 ncnn。绑定版本的 [allocator](https://github.com/Tencent/ncnn/blob/e8a008917ed6e477b14abf48ccb3a95fe6a778f6/src/allocator.cpp#L1931) 按加载顺序先填设备驻留区、再 host 驻留区、最后临时磁盘映射；这是有预算的静态分层，不是 MoE 热专家 LRU。
+项目把设备/host 权重预算传给 ncnn。当前 ncnn 的 [allocator](https://github.com/Tencent/ncnn/blob/3c87e84f0cfe95f143bff14810a0deca4cbc90a9/src/allocator.cpp#L1971) 按加载顺序先填设备驻留区、再 host 驻留区、最后临时磁盘映射；这是有预算的静态分层，不是 MoE 热专家 LRU。
 
-[VkComputePrivate::resolve_weights](https://github.com/Tencent/ncnn/blob/e8a008917ed6e477b14abf48ccb3a95fe6a778f6/src/command.cpp#L624) 按当前 dispatch 的权重组分配临时设备视图，提交前一组计算，让当前组的 host memcpy / transfer 与其重叠；用 fence、semaphore、barrier 保护上传和旧权重生命周期。等待前一组计算完成后才释放旧组。
+[VkComputePrivate::resolve_weights](https://github.com/Tencent/ncnn/blob/3c87e84f0cfe95f143bff14810a0deca4cbc90a9/src/command.cpp#L582) 按当前 dispatch 的权重组分配临时设备视图，提交前一组计算，让当前组的 host memcpy / transfer 与其重叠；用 fence、semaphore、barrier 保护上传和旧权重生命周期。等待前一组计算完成后才释放旧组。
 
 这能减小 GPU 等待，但不消除 SSD/PCIe 字节数，具体重叠取决于队列、硬件、页缓存和计算时长。低预算通常更慢，增加可用预算可提高驻留比例。
 
@@ -83,7 +91,7 @@ Flash Attention 与 cooperative matrix 是两个条件分支：没有硬件矩�
 
 ### 4.5 可选 rough 模式减少条件 token 的重复处理
 
-[rough_graph.cpp](../../../inferences/h3-ncnn-vulkan/src/rough_graph.cpp) 重写计算图，在每个 attention 前接入 `H3ReferenceKV`；复用步跳过文本/参考行的更新，只计算活动视频/音频行的 query 及后续路径，再拼回缓存 K/V。活动 query 仍然 attend 完整 K/V，不是直接丢掉参考上下文。
+[transformer_graph.cpp](../../../inferences/h3-ncnn-vulkan/src/transformer_graph.cpp) 在启用 rough 时 重写计算图，在每个 attention 前接入 `H3ReferenceKV`；复用步跳过文本/参考行的更新，只计算活动视频/音频行的 query 及后续路径，再结合缓存 K/V。活动 query 仍然 attend 完整 K/V，不是直接丢掉参考上下文。
 
 | 模式 | 缓存行 | 更新时机，按用户看到的 forward 编号 |
 | --- | --- | --- |
@@ -111,14 +119,15 @@ Flash Attention 与 cooperative matrix 是两个条件分支：没有硬件矩�
 
 更有价值的是预算实现：
 
+- [H3FFN](../../../inferences/h3-ncnn-vulkan/src/h3ffn.cpp) 融合 gate/up 投影。规划器选择每个 tile 的行数和跨 tile 保留的分页权重，缩小中间激活与重复上传之间存在取舍。AdaLN 每次最多处理 1024 行。
 - 解析 ncnn graph、传播 shape、跟踪张量存活与临时空间，模拟分配池，而不是只加总参数字节。
 - 读取权重 header、计算 packed/矩阵核布局，区分加载峰值与 forward 峰值。
 - 通过真实设备的 buffer memory requirements、对齐、subgroup/矩阵能力校准分配；预算包含 staging、流送槽、rough KV、VAE tile、VP9 frame pool、多片段保留结果等。
-- 先尝试全权重驻留；预算不足再规划 device/host/disk 配额；统一内存设备核查 RAM+VRAM 合计；阶段开始还检查可用容量是否下降。
+- 先尝试全权重驻留；预算不足再规划 device/host/disk 配额；统一内存设备核查 RAM+VRAM 合计；[阶段装载](../../../inferences/h3-ncnn-vulkan/src/models.cpp)时复核容量。释放上一组件后若仍有缺口，可等 500 ms 再查，仍不够则重新规划该阶段的权重位置。
 
 证据：[memory_budget.cpp](../../../inferences/h3-ncnn-vulkan/src/memory_budget.cpp)、[shape_memory.cpp](../../../inferences/h3-ncnn-vulkan/src/shape_memory.cpp)、[allocation_layout.cpp](../../../inferences/h3-ncnn-vulkan/src/allocation_layout.cpp)、[runtime.cpp](../../../inferences/h3-ncnn-vulkan/src/runtime.cpp)。
 
-README 的 832×480、124 帧约 1664 MiB RAM / 4992 MiB VRAM 是指定条件下、磁盘流送方案的规划预算，**不是实际进程峰值保证，也不是前述速度表的同一预算配置**。操作系统和驱动另需容量，文件映射的驻留页也可能导致进程 RAM 超预算。ncnn 在 finalize 时有页回收提示，但不能据此保证每次消费权重后立即回收或实现硬 RSS 限额。
+README 的 832×480、124 帧约 1408 MiB RAM / 3584 MiB VRAM 是离散显存布局下按 128 MiB 向上取整、由 `--estimate-memory` 成对检查的磁盘流送预算，**不是实际进程峰值保证，也不是前述速度表的同一预算配置**。操作系统和驱动另需容量，文件映射的驻留页也可能导致进程 RAM 超预算。若指定了分页目录或内存预算，而权重临时文件无法打开，分配器会返回失败。部署前还应检查分页目录空间及写入权限。
 
 ## 6. 对 ComfyUI 的借鉴顺序
 
@@ -131,6 +140,7 @@ README 的 832×480、124 帧约 1664 MiB RAM / 4992 MiB VRAM 是指定条件下
 | P1 | 做阶段预算与模型生命周期协调 | 先包含活跃模型、保留 latent、scratch、pinned/staging、外部占用；不用一开始就复制整套 ncnn shape 模拟器 |
 | P1 | 优化 embedding 的按行 materialize | 仅当现有加载路径仍整体 materialize 时尝试；保证 tied embedding/output head、patch 和训练相关语义不被破坏 |
 | P1 | VAE 与视频 writer 串流衔接 | 对照已有 tiled VAE，检查峰值、输出拷贝、边缘接缝、帧边界与编码器缓存；FP32 帧不要整段攒在 RAM |
+| P1 | 让 DiT 的分块器同时决定 FFN 行数和跨块驻留权重 | 固定显存预算扫行数，记录峰值、每步重复上传量、长序列延迟及 FP16 路径误差 |
 | P2 | 调整已有 weight streaming 的驻留比例、组大小和事件管理 | 量每步实际 H2D/磁盘字节和暴露等待；验证取消、异常、尺寸/LoRA 变化和在途缓冲生命周期 |
 | P3 | 将 rough K/V 作为明确可选的质量实验 | 固定 seed 和运动/身份/音频测试，统计额外 KV 显存；不能把所有模型的 text prefix 当作数学不变 |
 

@@ -1,27 +1,34 @@
 # tqLLM：量化格式、成本分派与分层执行
 
-研究日期：2026-11-26。本轮为静态源码研究，未构建、未运行模型或重测 benchmark。
+研究日期：2026-12-19。按本地提交差分核读推理相关改动，未构建、运行模型或复测性能。下文性能数据来自项目记录。
 
-- 完整 commit：`7df840632cd3f108de459e0944b9b6d115532689`
-- 提交时间：`2026-11-25T22:53:14+00:00`
-- 提交主题：tqLLM 1.8.3: first drafted reply at full speed (#106), stable dense kernels (#105), faster Mac experts (#109)
-- 本地分支：`main`；源码工作区 tracked clean、untracked 0。
+- 完整 commit：`92531274b1193c7bee5e9d5ff3a8cd745f40e16d`
+- 提交时间：`2026-12-18T23:33:16+00:00`
+- 提交主题：nemochonk/vision: resolve PR #252 follow-ups (#272)
+- 源码状态：本地工作树干净。
 - 源仓库：https://github.com/turbo-tan/tqllm.git
-- 源码状态与采集时间见[统一版本快照](../SNAPSHOTS.md)。
+- [上轮 7df840632 至本轮 92531274b 的差异](https://github.com/turbo-tan/tqllm/compare/7df840632cd3f108de459e0944b9b6d115532689...92531274b1193c7bee5e9d5ff3a8cd745f40e16d)，最近可达标签 `v3.4.0`。[统一快照](../SNAPSHOTS.md)及 CSV 索引保留上轮版本。见[基线证据](../evidence.csv)和[文件哈希](../source-files.csv)。
+
+## 本轮变化：DeepSeek-V4.1 的多卡主存预算和长提示处理
+
+- [CUDA 初始化](../../../inferences/tqLLM/src/backends/cuda/builtin_cuda.cpp)在同一节点包含全部 rank 且多于一个 rank 时，先交换各自的 HostTier 预算，按模型加载后的可用主存计算启动块上限，再逐个挂接。每张卡都独立按整机空闲 RAM 估算，会让先启动的卡挤掉后续卡的专家缓存。这一协调条件不能外推到跨节点。
+- [ds41_plan.hpp](../../../inferences/tqLLM/src/models/deepseek/ds41/ds41_plan.hpp)区分两种覆盖率。主存和显存专家区合计能覆盖 85%，仍可能因非空 HostTier 单独覆盖不足 95% 而启用扫描保护，防止长 prompt 的一次性访问冲掉热专家。[边界测试](../../../inferences/tqLLM/tests/ds41_plan.cpp)可用于核对判定。两档阈值都针对该 rank 的专家字节，不能作为整机 RAM 使用率目标。
+- [DS41 prefill](../../../inferences/tqLLM/src/models/deepseek/ds41/ds41_cuda_prefill.cpp) 将长提示组织为大窗口内的子窗口，按时间顺序推进 Engram，跨卡转发时仍有同步。借用专家区的层会调整可用槽数。测量应同时覆盖长提示结束后的第一段解码，观察归还成本。
+- [3.4.0 修复记录](../../../inferences/tqLLM/CHANGELOG.md)还指出 Flash-Next 在规划新会话 prefill 前应释放前一会话保留的快照。ComfyUI 可复用同一进程连续提交两种分辨率，对比单独启动时的峰值、残留快照和重新分配量。
 
 ## 结论
 
-tqLLM 最值得借鉴的是：**量化格式与 kernel/布局一体化；按格式、矩阵形状和设备成本选择执行路径；显存适配与图/状态/缓存共同规划；自适应策略覆盖首次和热请求。** 当前提交是1.8.3，README主要仍以1.8.0介绍，版本判断以HEAD与CHANGELOG/源码为准。
+tqLLM 最值得借鉴的是：**量化格式与 kernel/布局一体化；按格式、矩阵形状和设备成本选择执行路径；显存适配与图/状态/缓存共同规划；自适应策略覆盖首次和热请求。** 本次提交位于 3.4.0 之后，已包含多卡 HostTier 协调修复。
 
-它包含通用C++接口、CUDA执行器、基于MLX和自定义Metal的Apple执行器，以及多个专用模型。Android目录不能据此算作已交付后端。没有在本轮读到已接通ComfyUI的DiT/VAE生成路径；对ComfyUI的价值主要是机制借鉴，不能直接作为图像生成替代后端。
+它包含通用C++接口、CUDA执行器、基于MLX和自定义Metal的Apple执行器，以及多个专用模型。Android目录不能据此算作已交付后端。本轮未发现已接通ComfyUI的DiT/VAE生成路径；对ComfyUI的价值主要是机制借鉴，不能直接作为图像生成替代后端。
 
 ## 方法与策略
 
-下面“源码可见”仅说明存在相应实现；入口、默认值、模型适配和真机收益需要分别确认。表中代码链接均对应以上commit；固定版本远端链接另存于[统一源码证据](../evidence.csv)。
+下面“源码可见”仅说明存在相应实现；入口、默认值、模型适配和真机收益需要分别确认。表中链接指向本地源码，[统一源码证据](../evidence.csv)保留上轮固定链接。
 
 | 方法 | 实现与优化目的 | 条件、默认值与边界 | 源码证据 |
 | --- | --- | --- | --- |
-| 格式、布局、激活基底共同构成计算契约 | WeightFormat 声明 Plain/Tq3Rot32/Tq4Rot128、matvec/GEMM、row slicing 与 expert 能力；相同输入的旋转/准备可被多个矩阵共享。 | 能够解析 GGUF 不代表 kernel 支持所有形状；Flash-Next 仍有绕过统一注册表的历史路径。 | [src/formats/weight/weight_format.hpp](../../../inferences/tqLLM/src/formats/weight/weight_format.hpp)、[src/formats/weight/registry.cpp](../../../inferences/tqLLM/src/formats/weight/registry.cpp)、[AGENTS.md](../../../inferences/tqLLM/AGENTS.md) |
+| 格式、布局、激活基底共同构成计算契约 | WeightFormat 声明 Plain/Tq3Rot32/Tq4Rot128、matvec/GEMM、row slicing 与 expert 能力；相同输入的旋转/准备可被多个矩阵共享。 | 能够解析 GGUF 不代表 kernel 支持所有形状；Flash-Next 仍有绕过统一注册表的历史路径。 | [src/formats/weight/weight_format.hpp](../../../inferences/tqLLM/src/formats/weight/weight_format.hpp)、[src/formats/weight/weight_registry.cpp](../../../inferences/tqLLM/src/formats/weight/weight_registry.cpp)、[AGENTS.md](../../../inferences/tqLLM/AGENTS.md) |
 | 加载时重排，减少每步解码开销 | TQ3_4S 装载后 repack 到 PRMT 友好布局并 tune；TQ4/TQT 把 code 与 scale 分开，便于行切片。 | 重排是启动成本；不要在每步 forward 再做。TQ3_4S 每 32 权重 16 字节，整体为 4 bpw，名称中的 3 不等于总存储 3 bpw。 | [src/formats/weight/tq3_4s.cpp](../../../inferences/tqLLM/src/formats/weight/tq3_4s.cpp)、[src/formats/weight/quant_tq3.inc](../../../inferences/tqLLM/src/formats/weight/quant_tq3.inc)、[src/formats/weight/tq4.cpp](../../../inferences/tqLLM/src/formats/weight/tq4.cpp) |
 | 旋转低位 codebook 与 trellis | TQ4 每 128 权重为 64 字节 code + 2 字节 scale（4.125 bpw）；TQT 同大小改用 tail-biting trellis，运行时 table-free hash 生成权重对。 | TQ、TQT、TQV 不是可互换的通用 INT4；与 Sync-Strata 的 TQ 也不能只凭名字判断兼容。 | [src/formats/weight/tq4.cpp](../../../inferences/tqLLM/src/formats/weight/tq4.cpp)、[src/formats/weight/tqt.cpp](../../../inferences/tqLLM/src/formats/weight/tqt.cpp)、[src/formats/weight/tqt_decode.cuh](../../../inferences/tqLLM/src/formats/weight/tqt_decode.cuh) |
 | 用真实激活校准量化 | 捕获输入，分块计算 H=XᵀX；按模型基底旋转 H/W，用 GPTQ、role damp、block act-order、scale refit，TQV 可另开 ICM。 | H 本身是 K² 内存，离线转换不等于免费；必须用目标任务代表性数据和 held-out 质量。 | [tools/convert/qwen35/tqv12_quant.py](../../../inferences/tqLLM/tools/convert/qwen35/tqv12_quant.py) |
@@ -50,7 +57,7 @@ tqLLM 最值得借鉴的是：**量化格式与 kernel/布局一体化；按格�
 | 图缓存限额、热工作集与owner身份 | GraphLru 容量/低内存双约束，保留 floor 防反复捕获；destroy 前 quiesce；OOM 可清理后重试。Flash-Next 用新 owner ID 防地址重用误命中。 | 默认 cache=256、floor=24 是当前实现；缓存图和数据 arena 都占显存。不能把 pointer 地址当完整身份。 | [src/core/graph_lru.hpp](../../../inferences/tqLLM/src/core/graph_lru.hpp)、[src/models/qwen/qwen4exp/decode_rules.hpp](../../../inferences/tqLLM/src/models/qwen/qwen4exp/decode_rules.hpp)、[include/tqllm/options.hpp](../../../inferences/tqLLM/include/tqllm/options.hpp) |
 | 前缀状态按 chunk/消息边界复用 | 保存 last-message/system/turn anchor 的 K/V 和 recurrent snapshot；匹配最长合法前缀，避免 chat template 删除旧 reasoning 后每轮重读。 | exact 下不随意复用 live decode 末尾，因为 cold prefill 归约可能不同；缓存本身可能改变首次 chunk 划分。 | [src/models/qwen/qwen35/prefill_chunk.hpp](../../../inferences/tqLLM/src/models/qwen/qwen35/prefill_chunk.hpp)、[src/models/qwen/qwen35/qwen35_forward.cpp](../../../inferences/tqLLM/src/models/qwen/qwen35/qwen35_forward.cpp) |
 | PromptPark 把状态从 slot 解耦 | slot 换会话时将 kept state 停放 host；优先空槽、dead、未被排队请求保护的最旧状态；拒绝覆盖受保护状态。 | 这里是纯索引策略，拷贝由 engine 做，host parked state 仍占 RAM。 | [src/kv/prompt_park.hpp](../../../inferences/tqLLM/src/kv/prompt_park.hpp) |
-| 投机只追净收益，失败后退避重试 | Inkling policy 拟合 time=a+bL，用逐深度接受率或校准后的 draft confidence 选窗口；若比 plain 慢，退回普通步后再探测。 | DFlash2 可能仍先生成整块再决定验证宽度；不能把少验证行当作相同幅度减少全部 draft 成本。 | [src/models/inkling2/loop/inkling2_spec_policy.hpp](../../../inferences/tqLLM/src/models/inkling2/loop/inkling2_spec_policy.hpp) |
+| 投机只追净收益，失败后退避重试 | 抽出的共享深度策略拟合 time=a+bL，用逐深度接受率或校准后的 draft confidence 选窗口；若比 plain 慢，退回普通步后再探测。 | DFlash2 可能仍先生成整块再决定验证宽度；不能把少验证行当作相同幅度减少全部 draft 成本。 | [src/spec/spec_depth_policy.hpp](../../../inferences/tqLLM/src/spec/spec_depth_policy.hpp) |
 | Mac 宽度策略不让 JIT 污染成本 | WidthPolicy 按7/15 draft宽度的预期 tokens/time 选择，主动探索未观察的尾部；排除每请求首步建图和进程每宽度首次 JIT。 | context>=8000 时当前策略固定native narrow；不是所有长度都在线自由搜索。 | [src/backends/metal/width_policy.hpp](../../../inferences/tqLLM/src/backends/metal/width_policy.hpp) |
 | Lookup draft 与缩小 proposal head | SuffixCopy 只索引 committed token，重复片段提供 proposal；draft_vocab 可裁减 drafter 输出头。 | 只降低 proposal 成本，target 必须验证；缩词表不能直接替换 target 的完整分布。 | [src/spec/suffix_copy.hpp](../../../inferences/tqLLM/src/spec/suffix_copy.hpp)、[include/tqllm/options.hpp](../../../inferences/tqLLM/include/tqllm/options.hpp) |
 | Inkling greedy 误差界筛选输出头 | INT8 head 先筛，按每 row 误差上界找仍可能获胜的候选，BF16 rescore，再 device argmax。 | 限该 greedy 实现；sampled 请求按所读 changelog仍走完整logits，不能把普通top-k heuristic都称严格exact。 | [src/models/inkling2/loop/inkling2_kernels.cu](../../../inferences/tqLLM/src/models/inkling2/loop/inkling2_kernels.cu)、[CHANGELOG.md](../../../inferences/tqLLM/CHANGELOG.md) |
@@ -66,11 +73,11 @@ tqLLM 最值得借鉴的是：**量化格式与 kernel/布局一体化；按格�
 2. **执行一致性**：对同一量化模型、相同配置，单token、宽verify、不同batch/chunk/CPU-GPU路径是否给出相同结果。
 3. **配置保持**：内存fit是否仍使用用户比较时的KV编码、上下文和prefill分块。
 
-`EngineOptions.exact=true` 默认偏向参考计算精度，却允许显式近似选项获胜并警告；`fit_lossy=true` 还能为装得下自动更改设置并公告。MiniMax/GLM在当前options实现中被标为没有exact路径。若做严格A/B，应记录最终生效配置，并考虑 `-fitl off`，不能只记录启动时的 `--exact on`。
+`EngineOptions.exact=true` 默认偏向参考计算精度，却允许显式近似选项获胜并警告；`fit_lossy=true` 还能为装得下自动更改设置并公告。[模型入口](../../../inferences/tqLLM/src/engine/model.cpp)将引擎声明的 `exact_path` 传给冲突检查，需按实际后端核对。若做严格A/B，应记录最终生效配置，并考虑 `-fitl off`，不能只记录启动时的 `--exact on`。
 
 TqCache“原codec的host搬运”、TQ低位KV、`kv-compact`的stand-in，以及QSA稀疏选取是不同机制：前者旨在保持原编码/计算，后几者改变数值/attention集合。代码中的tree==plain也不证明QSA==原dense模型。
 
-## 当前提交的三个重要教训
+## 从 1.8.3 延续的三个验证重点
 
 **首次投机请求也必须更新placement。** 1.8.3修复Inkling只在plain步骤重规划专家的问题。ReplanClock现在在plain和verify路径都调用，每32步起步，稳定后退避至最多1024步。只有热请求快、第一条慢的差异，可能来自策略没有接到全部执行入口，而非kernel没预热。
 
@@ -106,12 +113,12 @@ LoRA的device scale可被graph读取，是参数更新的一种方式；它不�
 
 ## 阅读范围与待跟踪
 
-本轮沿CUDA dense加载/forward/fit、WeightFormat与TQ/TQT、KV store与codec、Flash-Next专家cache/prefill/路由、Inkling residency/spec、Metal width/threadgroup/ANE、serve scheduler/router阅读。查阅的单测为静态理解，没有执行；没有逐行审计所有389个src文件或全部模型、DSpine训练、vision、Metal内嵌shader和第三方代码。
+两轮累计沿CUDA dense加载/forward/fit、WeightFormat与TQ/TQT、KV store与codec、Flash-Next专家cache/prefill/路由、Inkling residency/spec、Metal width/threadgroup/ANE、serve scheduler/router阅读。查阅的单测为静态理解，没有执行；没有逐行审计全部 src 文件或全部模型、DSpine训练、vision、Metal内嵌shader和第三方代码。
 
 后续重点：格式与实际入口能力、`exact`冲突的实际配置、Flash-Next统一KV/format例外是否消除、TQT DiT量化的可行性、首请求与热请求差异、图缓存是否因低内存反复重建，以及不同硬件的native/dequant交点。
 
 - [跨项目方法索引](../METHODS.md)
 - [ComfyUI迁移清单](../COMFYUI.md)
-- [统一版本快照](../SNAPSHOTS.md)
-- [源码定位与固定版本链接](../evidence.csv)
-- [源码文件及哈希清单](../source-files.csv)
+- [上轮版本快照](../SNAPSHOTS.md)
+- [上轮源码定位与固定版本链接](../evidence.csv)
+- [上轮源码文件及哈希清单](../source-files.csv)

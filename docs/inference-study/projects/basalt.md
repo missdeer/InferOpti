@@ -1,14 +1,23 @@
 # basalt：消费级硬件优化方法
 
-研究日期：2026-11-26。证据范围：本地 checkout 的静态源码与项目记录；本次未构建、未运行模型、未复现 benchmark。
+研究日期：2026-12-19。按本地提交差分核读推理相关改动，未构建、运行模型或复测性能。下文性能数据来自项目记录。
 
-- 完整 commit：`5b8a82c6b7e1069adbce42854e0732b2b19e4f32`
-- 提交时间：`2026-11-25T13:44:41-07:00`
-- 提交主题：community: miloaissatu's RTX 5080 runs on 0.5.7 (Inkling-2-Mini int8 113.8, Flash-Next IQ3_S 135.6 tok/s decode) (#749)
+- 完整 commit：`63d4a7b4d7996d380bc462d6b32991104ebe5680`
+- 提交时间：`2026-12-19T04:59:52-07:00`
+- 提交主题：vision: a video is not refused with the reason an earlier request left
+- 源码状态：本地工作树干净。
 - 源仓库：https://github.com/jesdga95/basalt.git
-- 源码状态：tracked clean，untracked 0；总表见 [版本快照](../SNAPSHOTS.md)。
+- [上轮 5b8a82c6b 至本轮 63d4a7b4d 的差异](https://github.com/jesdga95/basalt/compare/5b8a82c6b7e1069adbce42854e0732b2b19e4f32...63d4a7b4d7996d380bc462d6b32991104ebe5680)，最近可达标签 `v0.9.0`。[统一快照](../SNAPSHOTS.md)及 CSV 索引保留上轮版本。
 
-Strata 派生、面向 Blackwell 的专用实现。其价值是目标硬件明确后，把格式、持久 kernel、投机与专家 placement 做到一起；不能用 sm_120 专用收益推断 RTX 30/40 的收益。
+Strata 派生、面向 Blackwell 的专用实现。[项目说明](../../../inferences/basalt/README.md)区分 x64 独显 sm_120 与 Arm64 Spark 的集成 GPU sm_121。其价值是目标硬件明确后，把格式、持久 kernel、投机与专家 placement 做到一起；不能用 sm_120 专用收益推断 RTX 30/40 的收益。
+
+## 本轮变化：按卡管理 KV 保底容量和专家退让
+
+[命令行说明](../../../inferences/basalt/src/program/cli/flag_help.inc)把支持 KV 池的模型分成三种策略。`--kv-pool on` 默认随会话增减，数字 N 表示启动时保留的总 token 容量，`full` 预留 `max-running × max-context`。保底分配放不下时拒绝启动。单会话仍受 `--max-context` 限制。
+
+[Qwen4 的 kv_pool_floor.cpp](../../../inferences/basalt/src/models/qwen4exp/serve/kv_pool_floor.cpp) 用 `kv_fresh_bytes` 从本次增长需求扣除该卡池内空闲页。归还保底内的页只让其他会话可复用，设备空闲显存未必增加。`park_frees_vram` 因此还要看已持有页数是否超过下限。[驻留计划](../../../inferences/basalt/src/models/qwen4exp/load/resident_plan.cpp)同时单列 peer 侧开销，某张卡的余量不能补偿另一张卡的缺口。
+
+ComfyUI 可在重复切换分辨率和并发请求时分别记账“活跃使用、池内可复用、设备可分配”三种容量。用首请求等待、换入量和切换后峰值判断是否值得保留常用工作区。
 
 ## 方法与策略
 
@@ -33,8 +42,8 @@ Strata 派生、面向 Blackwell 的专用实现。其价值是目标硬件明�
 
 ## 下次跟踪
 
-重点追踪新 pack 的数值代价、模块占用对驻留专家数的影响、首轮与热轮差异；一项优化必须同时报告 prefill 和 decode。
+重点追踪 KV 保底对并发准入的影响、新 pack 的数值代价、模块占用对驻留专家数的影响、首轮与热轮差异；一项优化必须同时报告 prefill 和 decode。
 
 - [跨项目方法索引](../METHODS.md)
 - [ComfyUI 迁移与实验清单](../COMFYUI.md)
-- [源码定位与固定版本链接](../evidence.csv)
+- [上轮源码定位与固定版本链接](../evidence.csv)

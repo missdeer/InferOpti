@@ -1,14 +1,23 @@
 # splash：消费级硬件优化方法
 
-研究日期：2026-11-26。证据范围：本地 checkout 的静态源码与项目记录；本次未构建、未运行模型、未复现 benchmark。
+研究日期：2026-12-19。按本地提交差分核读推理相关改动，未构建、运行模型或复测性能。下文性能数据来自项目记录。
 
-- 完整 commit：`d40c250ff248938edebdb91fb6124514e32daeaa`
-- 提交时间：`2026-11-24T17:28:00-08:00`
-- 提交主题：Fix long conversations on Inkling-2-Mini and Flint: a lane takes back the window tails its states pinned (#842)
+- 完整 commit：`dc47951c3e2b778f3acae00dfd598eaa1be59c1b`
+- 提交时间：`2026-12-14T15:06:41-08:00`
+- 提交主题：Add the 1.8.2 release notes and name oQh in the README
+- 源码状态：本地工作树干净。
 - 源仓库：https://github.com/incoai/splash.git
-- 源码状态：tracked clean，untracked 0；总表见 [版本快照](../SNAPSHOTS.md)。
+- [上轮 d40c250ff 至本轮 dc47951c3 的差异](https://github.com/incoai/splash/compare/d40c250ff248938edebdb91fb6124514e32daeaa...dc47951c3e2b778f3acae00dfd598eaa1be59c1b)，对应标签 `1.8.2`。[统一快照](../SNAPSHOTS.md)及 CSV 索引保留上轮版本。
 
 Apple Silicon 原生 C++/Objective-C++/Metal 引擎。统一内存上的预算、请求调度、KV 分页/SSD tier、按设备标定的 kernel 选择是重点；它不是独显 H2D 流水线的同义实现。
+
+## 本轮变化：把等待请求纳入内存回收决策
+
+[EngineMemory.cpp](../../../inferences/splash/runtime/engine/EngineMemory.cpp) 把等待内存、主机拒绝和磁盘配额等状态分开处理。[MemoryLedger](../../../inferences/splash/runtime/engine/MemoryLedger.cpp) 在准入时为优先级更高的等待者留出空间，按申请的回收权限选择牺牲项。只看全局可用字节会漏掉已承诺给其他请求的容量。
+
+[ReclaimClass](../../../inferences/splash/runtime/engine/ReclaimClass.hpp) 区分普通缓存与仍用于恢复未完成请求的状态。启动及可选分配通常只触及普通缓存，满足条件的在途请求或主机临界压力才可进一步回收。后者会增加重建工作，评估时要同时观察等待队列和恢复耗时。
+
+[服务参数](../../../inferences/splash/server/serve_options.py)的 `--kv-format` 默认仍为 int8，新增的 nvfp4 限 Qwen4-35B-A3B。项目估计该格式的 KV 约占 int8 的 0.58 倍，这个比例只适用于 KV 部分。
 
 ## 方法与策略
 
@@ -29,7 +38,7 @@ Apple Silicon 原生 C++/Objective-C++/Metal 引擎。统一内存上的预算�
 
 ## 对 ComfyUI 的借鉴
 
-Mac 后端可借鉴系统压力驱动准入、空闲释放/恢复、按 tile 的实测分派及异构加速器分工的净收益门槛。不要把统一内存省搬运误写为没有带宽/驻留成本。
+在 Mac 上可让一条长视频任务与短图片任务竞争内存，比较普通回收和受压回收时的首图等待、重算次数及尾延迟。Mac 后端可借鉴系统压力驱动准入、空闲释放/恢复、按 tile 的实测分派及异构加速器分工的净收益门槛。不要把统一内存省搬运误写为没有带宽/驻留成本。
 
 ## 下次跟踪
 
@@ -37,4 +46,4 @@ Mac 后端可借鉴系统压力驱动准入、空闲释放/恢复、按 tile 的
 
 - [跨项目方法索引](../METHODS.md)
 - [ComfyUI 迁移与实验清单](../COMFYUI.md)
-- [源码定位与固定版本链接](../evidence.csv)
+- [上轮源码定位与固定版本链接](../evidence.csv)

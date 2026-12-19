@@ -1,14 +1,23 @@
 # XeStrata：消费级硬件优化方法
 
-研究日期：2026-11-26。证据范围：本地 checkout 的静态源码与项目记录；本次未构建、未运行模型、未复现 benchmark。
+研究日期：2026-12-19。按本地提交差分核读推理相关改动，未构建、运行模型或复测性能。下文性能数据来自项目记录。
 
-- 完整 commit：`aadd4f9fea9b5b319855826f6a33c72dce5b529e`
-- 提交时间：`2026-11-25T22:51:50+09:00`
-- 提交主题：Windows: cudnn-frontend の NVRTC も import library でつなぎ遅延ロードする
+- 完整 commit：`1b96e5716fe782959de55f24a621a29aae638dc3`
+- 提交时间：`2026-12-11T07:20:25+09:00`
+- 提交主题：draft_head: mapped_id の書き込みを release フェンス後の relaxed store へ変更
+- 源码状态：本地工作树干净。
 - 源仓库：https://github.com/MistVVK/XeStrata.git
-- 源码状态：tracked clean，untracked 0；总表见 [版本快照](../SNAPSHOTS.md)。
+- [上轮 aadd4f9fe 至本轮 1b96e5716 的差异](https://github.com/MistVVK/XeStrata/compare/aadd4f9fea9b5b319855826f6a33c72dce5b529e...1b96e5716fe782959de55f24a621a29aae638dc3)，对应标签 `xe0.2.23-3`。[统一快照](../SNAPSHOTS.md)及 CSV 索引保留上轮版本。
 
 Strata 衍生的 SYCL 原生执行器；以设备能力而非单个品牌型号选路径。当前源码有直接相关的图像引擎，涵盖 DiT、文本编码、VAE、ControlNet 与适配器。图像代码是本轮最值得深入借鉴的部分。
+
+## 本轮变化：延迟分配常驻层，按量化元数据选核
+
+[LayerStream](../../../inferences/XeStrata/src/image/qi_stream.cpp) 把计划常驻和尚未分配的层单独计入 `pending_physical()`，包含额外分配开销。`begin(i, j)` 在已排队时等到上传发出，再让计算流等待对应事件；若当前层现场装载失败，可经 `demote_to_stream` 转入流送。下一层即使计划常驻，也可提前准备。只读当前已分配字节会高估其他节点还能占用的空间。
+
+[ComfyQuantFile](../../../inferences/XeStrata/src/image/comfy_quant_file.cpp) 解析 Safetensors 中每个张量的 `.comfy_quant`，识别带可选旋转的 `int8_tensorwise` 和带码表、分组及通道尺度的 `asym_w4a8_int8`。[P-H3-Image DiT](../../../inferences/XeStrata/src/image/p_h3_image_dit.cpp) 据此区分矩阵类型，默认在运行时处理 LoRA，W4A8 不支持直接烘焙。适用范围取决于模型加载器和元数据，不能推及任意 ComfyUI 权重。
+
+建议在同一 DiT 上制造显存余量变化，分别测常驻成功与降级流送时的首步峰值、重复上传字节和稳态延迟。再切换 LoRA，检查旋转、尺度及准备结果是否与新权重一致。
 
 ## 方法与策略
 
@@ -35,8 +44,8 @@ Strata 衍生的 SYCL 原生执行器；以设备能力而非单个品牌型号�
 
 ## 下次跟踪
 
-记录 budget 计算、source 选择、首轮 prepare 与热步 DMA 各自成本；对 LoRA/ControlNet/参考图变化执行缓存失效检查。自身代码采用 LGPL，直接引入前逐文件核对许可。
+记录已分配与待分配预算、source 选择、首轮 prepare 与热步 DMA 各自成本；对 LoRA/ControlNet/参考图变化执行缓存失效检查。自身代码采用 LGPL，直接引入前逐文件核对许可。
 
 - [跨项目方法索引](../METHODS.md)
 - [ComfyUI 迁移与实验清单](../COMFYUI.md)
-- [源码定位与固定版本链接](../evidence.csv)
+- [上轮源码定位与固定版本链接](../evidence.csv)
